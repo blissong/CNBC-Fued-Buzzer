@@ -54,7 +54,7 @@ button:disabled{opacity:.4;cursor:default}
 </main>
 <script>
 // Paste your Firebase Realtime Database URL between the quotes
-const DB='PASTE_DATABASE_URL_HERE';
+const DB='https://cnbc-fued-buzzer-default-rtdb.asia-southeast1.firebasedatabase.app/';
 
 const $=id=>document.getElementById(id),T=[0,1,2,3],name=t=>'Team '+(t+1);
 const get=k=>{try{return localStorage.getItem(k)}catch{return null}},keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
