@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Feud Buzzer</title>
+<meta name="claude:search" content="A Family Feud style online buzzer for four teams. Each team buzzes from its own laptop and a host sees who was first. Blue stage look with gold lights.">
+<link href="https://fonts.googleapis.com/css2?family=Holtwood+One+SC&family=Open+Sans:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--gold:#ffd21f;--amber:#f29a0a;--deep:#03127a;--blue:#0a3fd6;--light:#4d82f7;--red:#e8202e;--white:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0,var(--light),var(--blue) 35%,var(--deep) 80%) var(--deep);color:var(--white);font:500 16px 'Open Sans',sans-serif;text-align:center}
+main{max-width:960px;margin:auto;padding:14px}
+h1,.big{font-family:'Holtwood One SC',Georgia,serif;font-weight:400;color:var(--gold);text-shadow:0 3px 0 var(--deep);margin:8px 0}
+h1{font-size:clamp(20px,3.5vw,34px)}
+.teams{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.team{border:4px dotted var(--gold);border-radius:14px;background:var(--deep);padding:6px}
+.team b{display:block;font-size:34px;color:var(--gold)}
+.team.on{background:var(--amber)}.team.on b{color:var(--white)}
+.frame{margin:14px 0;padding:14px;border-radius:22px;background:radial-gradient(circle,#fff 3px,var(--gold) 5px,transparent 7px) 0 0/28px 28px var(--amber)}
+.board{display:grid;grid-template-rows:repeat(4,auto);grid-auto-flow:column;grid-template-columns:1fr 1fr;gap:8px;padding:14px;border-radius:10px;background:var(--blue);border:4px solid var(--gold)}
+button,input,select{font:inherit;border-radius:8px;border:1px solid #9bb8ff;padding:10px 14px;background:var(--deep);color:var(--white)}
+button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid var(--gold)}
+button:disabled{opacity:.4;cursor:default}
+.tile{display:flex;justify-content:space-between;align-items:center;min-height:54px;text-transform:uppercase;background:linear-gradient(90deg,var(--deep),var(--light),var(--deep))}
+.tile b{font-size:22px}.tile.hid{justify-content:center;color:var(--gold)}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:8px 0}
+#ans{flex:1;min-width:200px}
+#status{font-weight:800;font-size:20px;min-height:30px}
+#x{position:fixed;inset:0;display:none;place-items:center;background:#0008;font:800 70vmin/1 'Open Sans';color:var(--red);pointer-events:none}
+#buzz{width:min(75vw,320px);aspect-ratio:1;border-radius:50%;background:var(--red);border:12px solid var(--gold);font:36px 'Holtwood One SC',serif;margin:20px}
+[hidden]{display:none!important}
+@media(max-width:560px){.board{grid-auto-flow:row;grid-template:none/1fr}.teams{grid-template-columns:1fr 1fr}}
+
+.frame .in{background:var(--blue);border:4px solid var(--gold);border-radius:10px;padding:20px}
+#first{font-size:clamp(28px,6vw,56px)}
+</style></head><body><main>
+<h1>Feud buzzer</h1>
+<div class="frame"><div class="in">
+ <section id="team">
+  <div class="row"><select id="pick" aria-label="Your team"><option value="0">Team 1</option><option value="1">Team 2</option><option value="2">Team 3</option><option value="3">Team 4</option></select></div>
+  <button id="buzz" disabled>BUZZ</button>
+ </section>
+ <div id="first" class="big" aria-live="polite">Connecting…</div>
+ <section id="host" hidden>
+  <p id="order"></p>
+  <p>Teams allowed to buzz</p><div class="row" id="allow"></div>
+  <div class="row"><input id="link" readonly aria-label="Team link" style="flex:1"><button id="copy">Copy team link</button></div>
+  <p id="joined"></p>
+  <div class="row"><button id="open">Open buzzers</button><button id="close">Lock buzzers</button></div>
+ </section>
+</div></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),T=[0,1,2,3],name=t=>'Team '+(t+1);
+const get=k=>{try{return localStorage.getItem(k)}catch{return null}},keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
+let room=new URLSearchParams(location.search).get('room');const host=!room;
+if(host){room=get('room')||'feud-'+Math.random().toString(36).slice(2,10);keep('room',room)}
+let s={id:0,open:false,allow:T,first:-1},order=[],conns=new Map(),conn=null,ready=false,note='Connecting…',peer;
+function draw(){
+ const t=+$('pick').value;
+ $('buzz').disabled=!(ready&&s.open&&s.first<0&&s.allow.includes(t));
+ $('first').textContent=!ready?note:s.first>=0?name(s.first)+' buzzed first!':!s.open?'Buzzers locked':host||s.allow.includes(t)?'Buzz now!':'Your team sits this one out';
+ $('order').textContent=order.length?'Order: '+order.map(name).join(', '):'';
+ const on=[...new Set([...conns.values()])].sort();
+ $('joined').textContent='Connected: '+(on.map(name).join(', ')||'no teams yet');
+ $('allow').replaceChildren(...T.map(i=>{const b=document.createElement('button'),a=s.allow.includes(i);b.textContent=(a?'✓ ':'')+name(i);b.setAttribute('aria-pressed',a);
+  b.onclick=()=>{s.allow=a?s.allow.filter(x=>x!==i):[...s.allow,i];send()};return b}));
+}
+function send(){for(const c of conns.keys())if(c.open)c.send(s);draw()}
+function startHost(){
+ peer=new Peer(room);
+ peer.on('open',()=>{ready=true;draw()});
+ peer.on('connection',c=>{
+  c.on('data',m=>{if(!m||!T.includes(m.t))return;conns.set(c,m.t);
+   if(m.buzz===s.id&&s.open&&s.allow.includes(m.t)&&!order.includes(m.t)){order.push(m.t);if(s.first<0)s.first=m.t}
+   send()});
+  c.on('close',()=>{conns.delete(c);draw()});
+ });
+ peer.on('disconnected',()=>setTimeout(()=>{if(!peer.destroyed)peer.reconnect()},2000));
+ peer.on('error',e=>{if(e.type==='unavailable-id'){ready=false;note='Close other host tabs. Retrying…';draw();peer.destroy();setTimeout(startHost,4000)}});
+}
+function startTeam(){
+ let done=false;
+ const retry=()=>{if(done)return;done=true;ready=false;note='Looking for the host…';draw();peer.destroy();setTimeout(startTeam,3000)};
+ peer=new Peer();
+ peer.on('open',()=>{conn=peer.connect(room,{reliable:true});
+  conn.on('open',()=>{ready=true;conn.send({t:+$('pick').value});draw()});
+  conn.on('data',m=>{s=m;draw()});
+  conn.on('close',retry);conn.on('error',retry);
+  setTimeout(()=>{if(!conn.open)retry()},8000)});
+ peer.on('error',retry);
+}
+function buzz(){if($('buzz').disabled)return;conn.send({t:+$('pick').value,buzz:s.id});$('buzz').disabled=true;$('first').textContent='Buzzed!'}
+$('buzz').onclick=buzz;
+addEventListener('keydown',e=>{if(!host&&e.code==='Space'){e.preventDefault();if(!e.repeat)buzz()}});
+$('pick').onchange=()=>{keep('team',$('pick').value);$('pick').blur();if(conn&&conn.open)conn.send({t:+$('pick').value});draw()};
+$('pick').value=get('team')||'0';
+$('open').onclick=()=>{order=[];s.id=Date.now();s.open=true;s.first=-1;send()};
+$('close').onclick=()=>{s.open=false;send()};
+$('link').value=location.href.split(/[?#]/)[0]+'?room='+room;
+$('copy').onclick=()=>{$('link').select();navigator.clipboard?.writeText($('link').value);$('copy').textContent='Copied'};
+$('host').hidden=!host;$('team').hidden=host;draw();
+if(window.Peer)host?startHost():startTeam();else{note='Could not load. Check your internet and reload.';draw()}
+</script></body></html>
