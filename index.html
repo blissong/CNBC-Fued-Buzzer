@@ -81,13 +81,14 @@ function startHost(){
 }
 function startTeam(){
  let done=false;
- const retry=()=>{if(done)return;done=true;ready=false;note='Looking for the host…';draw();peer.destroy();setTimeout(startTeam,3000)};
+ const retry=e=>{if(done)return;done=true;ready=false;
+  const k=e&&e.type;note='Looking for the host… '+(k==='peer-unavailable'?'(No host with this code. Copy the team link again.)':k==='timeout'?'(Host found, but the connection is blocked. Turn off VPN or try a hotspot.)':k?'(Problem: '+k+')':'(Connection closed.)');draw();peer.destroy();setTimeout(startTeam,3000)};
  peer=new Peer();
  peer.on('open',()=>{conn=peer.connect(room,{reliable:true});
   conn.on('open',()=>{ready=true;conn.send({t:+$('pick').value});draw()});
   conn.on('data',m=>{s=m;draw()});
   conn.on('close',retry);conn.on('error',retry);
-  setTimeout(()=>{if(!conn.open)retry()},8000)});
+  setTimeout(()=>{if(!conn.open)retry({type:'timeout'})},15000)});
  peer.on('error',retry);
 }
 function buzz(){if($('buzz').disabled)return;conn.send({t:+$('pick').value,buzz:s.id});$('buzz').disabled=true;$('first').textContent='Buzzed!'}
