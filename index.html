@@ -52,65 +52,73 @@ button:disabled{opacity:.4;cursor:default}
  </section>
 </div></div>
 </main>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
+// Paste your Firebase Realtime Database URL between the quotes
+const DB='PASTE_DATABASE_URL_HERE';
+
 const $=id=>document.getElementById(id),T=[0,1,2,3],name=t=>'Team '+(t+1);
 const get=k=>{try{return localStorage.getItem(k)}catch{return null}},keep=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};
 let room=new URLSearchParams(location.search).get('room');const host=!room;
 if(host){room=get('room')||'feud-'+Math.random().toString(36).slice(2,10);keep('room',room)}
-let s={id:0,open:false,allow:T,first:-1},order=[],conns=new Map(),conn=null,ready=false,note='Connecting…',peer;
+const me=Math.random().toString(36).slice(2,10),stamp={'.sv':'timestamp'},base=DB.replace(/\/+$/,'')+'/rooms/'+encodeURIComponent(room);
+let s={id:0,open:false,allow:T,first:-1,end:0},order=[],seen={},offset=0,ready=false,note='Connecting…';
+const now=()=>Date.now()+offset;
+async function api(path,method='GET',body){
+ const r=await fetch(base+path+'.json',{method,body:body===undefined?undefined:JSON.stringify(body)});
+ if(!r.ok)throw Error(r.status);return r.json()}
+const fail=e=>{ready=false;note='Database problem ('+e.message+'). Check the URL and rules.';draw()};
 function draw(){
  const t=+$('pick').value;
  $('buzz').disabled=!(ready&&s.open&&s.first<0&&s.allow.includes(t));
  $('first').textContent=!ready?note:s.first>=0?name(s.first)+' buzzed first!':!s.open?'Buzzers locked':host||s.allow.includes(t)?'Buzz now!':'Your team sits this one out';
  $('order').textContent=order.length?'Order: '+order.map(name).join(', '):'';
- const on=[...new Set([...conns.values()])].sort();
+ const on=T.filter(i=>Object.values(seen).some(p=>p.t===i&&now()-p.at<45000));
  $('joined').textContent='Connected: '+(on.map(name).join(', ')||'no teams yet');
  $('allow').replaceChildren(...T.map(i=>{const b=document.createElement('button'),a=s.allow.includes(i);b.textContent=(a?'✓ ':'')+name(i);b.setAttribute('aria-pressed',a);
   b.onclick=()=>{s.allow=a?s.allow.filter(x=>x!==i):[...s.allow,i];send()};return b}));
 }
-let end=0;
-function tick(){const l=end?Math.max(0,Math.ceil((end-Date.now())/1000)):null;$('clock').textContent=l===null?'':l?l:'Time’s up!'}
+function tick(){$('clock').textContent=!s.end?'':Math.max(0,Math.ceil((s.end-now())/1000))||'Time’s up!'}
 setInterval(tick,200);
-function time(sec){end=sec>0?Date.now()+sec*1000:0;send();tick()}
-for(const [btn,box] of [['goMain','main'],['goSteal','steal']]){
- $(box).value=get(box)||$(box).value;
- $(btn).onclick=()=>{keep(box,$(box).value);time(+$(box).value)}}
-$('stop').onclick=()=>time(0);
-function send(){s.left=end?Math.max(1,end-Date.now()):0;for(const c of conns.keys())if(c.open)c.send(s);draw()}
-function startHost(){
- peer=new Peer(room);
- peer.on('open',()=>{ready=true;draw()});
- peer.on('connection',c=>{
-  c.on('data',m=>{if(!m||!T.includes(m.t))return;conns.set(c,m.t);
-   if(m.buzz===s.id&&s.open&&s.allow.includes(m.t)&&!order.includes(m.t)){order.push(m.t);if(s.first<0)s.first=m.t}
-   send()});
-  c.on('close',()=>{conns.delete(c);draw()});
- });
- peer.on('disconnected',()=>setTimeout(()=>{if(!peer.destroyed)peer.reconnect()},2000));
- peer.on('error',e=>{if(e.type==='unavailable-id'){ready=false;note='Close other host tabs. Retrying…';draw();peer.destroy();setTimeout(startHost,4000)}});
+function send(){draw();tick();if(ready)api('/state','PUT',s).catch(fail)}
+function apply(x){if(x)s={...x,allow:x.allow||[]}}
+let busy=false,again=false;
+async function refresh(){
+ if(busy){again=true;return}busy=true;
+ try{
+  if(host){
+   const r=await api('')||{};seen=r.seen||{};
+   const b=(r.buzzes||{})[s.id]||{};
+   order=[...new Set(Object.keys(b).sort().map(k=>b[k].t))].filter(t=>s.allow.includes(t));
+   if(s.open&&s.first<0&&order.length){s.first=order[0];send()}
+  }else{const x=await api('/state');apply(x);ready=!!x;note='Waiting for the host…'}
+  draw();tick();
+ }catch(e){fail(e)}
+ busy=false;if(again){again=false;refresh()}
 }
-function startTeam(){
- let done=false;
- const retry=e=>{if(done)return;done=true;ready=false;
-  const k=e&&e.type;note='Looking for the host… '+(k==='peer-unavailable'?'(No host with this code. Copy the team link again.)':k==='timeout'?'(Host found, but the connection is blocked. Turn off VPN or try a hotspot.)':k?'(Problem: '+k+')':'(Connection closed.)');draw();peer.destroy();setTimeout(startTeam,3000)};
- peer=new Peer();
- peer.on('open',()=>{conn=peer.connect(room,{reliable:true});
-  conn.on('open',()=>{ready=true;conn.send({t:+$('pick').value});draw()});
-  conn.on('data',m=>{s=m;end=m.left?Date.now()+m.left:0;draw();tick()});
-  conn.on('close',retry);conn.on('error',retry);
-  setTimeout(()=>{if(!conn.open)retry({type:'timeout'})},15000)});
- peer.on('error',retry);
+function hello(){if(!host)api('/seen/'+me,'PUT',{t:+$('pick').value,at:stamp}).catch(fail)}
+async function start(){
+ if(!DB.startsWith('https://')){note='Add your database URL to index.html first.';return draw()}
+ try{
+  offset=await api('/ping/'+me,'PUT',stamp)-Date.now();
+  if(host){apply(await api('/state'));ready=true;send()}
+  const es=new EventSource(base+(host?'':'/state')+'.json');
+  es.addEventListener('put',refresh);es.addEventListener('patch',refresh);
+  hello();setInterval(()=>host?draw():hello(),15000);
+ }catch(e){fail(e)}
 }
-function buzz(){if($('buzz').disabled)return;conn.send({t:+$('pick').value,buzz:s.id});$('buzz').disabled=true;$('first').textContent='Buzzed!'}
+async function buzz(){if($('buzz').disabled)return;$('buzz').disabled=true;$('first').textContent='Buzzed!';
+ try{await api('/buzzes/'+s.id,'POST',{t:+$('pick').value})}catch(e){fail(e)}}
 $('buzz').onclick=buzz;
 addEventListener('keydown',e=>{if(!host&&e.code==='Space'){e.preventDefault();if(!e.repeat)buzz()}});
-$('pick').onchange=()=>{keep('team',$('pick').value);$('pick').blur();if(conn&&conn.open)conn.send({t:+$('pick').value});draw()};
+$('pick').onchange=()=>{keep('team',$('pick').value);$('pick').blur();hello();draw()};
 $('pick').value=get('team')||'0';
-$('open').onclick=()=>{order=[];end=0;tick();s.id=Date.now();s.open=true;s.first=-1;send()};
+for(const [btn,box] of [['goMain','main'],['goSteal','steal']]){
+ $(box).value=get(box)||$(box).value;
+ $(btn).onclick=()=>{keep(box,$(box).value);s.end=now()+$(box).value*1000;send()}}
+$('stop').onclick=()=>{s.end=0;send()};
+$('open').onclick=()=>{order=[];s={...s,id:Math.round(now()),open:true,first:-1,end:0};send()};
 $('close').onclick=()=>{s.open=false;send()};
 $('link').value=location.href.split(/[?#]/)[0]+'?room='+room;
 $('copy').onclick=()=>{$('link').select();navigator.clipboard?.writeText($('link').value);$('copy').textContent='Copied'};
-$('host').hidden=!host;$('team').hidden=host;draw();
-if(window.Peer)host?startHost():startTeam();else{note='Could not load. Check your internet and reload.';draw()}
+$('host').hidden=!host;$('team').hidden=host;draw();start();
 </script></body></html>
